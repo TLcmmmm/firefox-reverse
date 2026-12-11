@@ -476,6 +476,8 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
   const [ctxMenu, setCtxMenu] = useState(null); // 输入框右键菜单 { x, y }
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState("");
+  const [slash, setSlash] = useState(null); // 输入框 / 补全：{tokenStart, query, items, active}
+  const slashSuppressRef = useRef("");
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const atBottomRef = useRef(true); // 用户是否贴在底部（贴底才自动跟随最新回复；手动上滑则不打扰）
@@ -1024,6 +1026,61 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
     if (next) {
       void refreshSkills({ force: true });
     }
+  }
+
+  // ---- 输入框斜杠补全：打 /xxx 直接点名 Skill，不用打开技能面板 ----
+  function slashFilter(query) {
+    const q = String(query || "").toLowerCase();
+    const list = Array.isArray(skills) ? skills : [];
+    if (!q) return list.slice(0, 8);
+    const prefix = [], sub = [], desc = [];
+    for (const it of list) {
+      const name = String(it.name || "").toLowerCase();
+      if (name.startsWith(q)) prefix.push(it);
+      else if (name.includes(q)) sub.push(it);
+      else if (String(it.description || "").toLowerCase().includes(q)) desc.push(it);
+    }
+    return [...prefix, ...sub, ...desc].slice(0, 8);
+  }
+
+  function detectSlash(value, caret) {
+    const before = String(value || "").slice(0, caret);
+    const m = /(?:^|\s)\/([\w.-]*)$/.exec(before);
+    if (!m) return null;
+    // /skills 与 /skill 保留为打开面板的命令，不触发补全。
+    if (before.trim() === "/skills" || before.trim() === "/skill") return null;
+    const tokenStart = caret - m[1].length - 1;
+    const items = slashFilter(m[1]);
+    if (!items.length) return null;
+    if (slashSuppressRef.current === tokenStart + ":" + m[1]) return null;
+    return { tokenStart, query: m[1], items, active: 0 };
+  }
+
+  // 输入被程序化改写（发送、草稿恢复等）后，原位token不复存在时补全自动失效，
+  // 无需在每个 setInput 调用点手动关闭。
+  function slashLive() {
+    if (!slash) return null;
+    return input.slice(slash.tokenStart, slash.tokenStart + 1 + slash.query.length) === "/" + slash.query ? slash : null;
+  }
+
+  function acceptSlash(item) {
+    const cur = slashLive();
+    if (!cur || !item || !item.name) return;
+    const caret = inputRef.current ? inputRef.current.selectionStart : input.length;
+    const mention = `请使用 Skill "${item.name}" 完成：`;
+    const next = input.slice(0, cur.tokenStart) + mention + input.slice(caret);
+    const pos = cur.tokenStart + mention.length;
+    slashSuppressRef.current = "";
+    setSlash(null);
+    setInput(next);
+    requestAnimationFrame(() => {
+      try {
+        inputRef.current?.focus();
+        inputRef.current?.setSelectionRange(pos, pos);
+      } catch {
+        /* ignore */
+      }
+    });
   }
 
   // 点「使用」不直接发消息：把明确的 Skill 调用意图写进草稿，用户补完任务后再发送。
@@ -1937,7 +1994,32 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
   const imageBlocked = !!imageSupport && imageSupport.supported === false;
 
   function onKeyDown(e) {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    const live = slashLive();
+    if (live) {
+      if (e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) {
+        e.preventDefault();
+        setSlash(cur => cur ? { ...cur, active: (cur.active + 1) % cur.items.length } : cur);
+        return;
+      }
+      if (e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)) {
+        e.preventDefault();
+        setSlash(cur => cur ? { ...cur, active: (cur.active - 1 + cur.items.length) % cur.items.length } : cur);
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        acceptSlash(live.items[live.active]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        slashSuppressRef.current = live.tokenStart + ":" + live.query;
+        setSlash(null);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send();
     }
@@ -2329,11 +2411,36 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
         )}
         <div className="agent-panel__input">
           <div className="agent-panel__input-field">
+            {slashLive() && (
+              <div className="agent-slash" role="listbox" aria-label="Skill 补全">
+                {slashLive().items.map((it, i) => (
+                  <div
+                    key={it.name}
+                    role="option"
+                    aria-selected={i === slashLive().active}
+                    className={"agent-slash__item" + (i === slashLive().active ? " is-active" : "")}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      acceptSlash(it);
+                    }}
+                    onMouseEnter={() => setSlash(cur => (cur ? { ...cur, active: i } : cur))}
+                  >
+                    <span className="agent-slash__name">/{it.name}</span>
+                    <span className="agent-slash__desc">{it.description || ""}</span>
+                  </div>
+                ))}
+                <div className="agent-slash__hint">↑↓ 选择 · Enter/Tab 补全 · Esc 关闭</div>
+              </div>
+            )}
             <textarea
               ref={inputRef}
               value={input}
               placeholder={busy && session?.queueMessage ? "输入补充，Enter 排队，Shift+Enter 换行" : "输入消息，Enter 发送，Shift+Enter 换行，可粘贴图片"}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setSlash(detectSlash(e.target.value, e.target.selectionStart));
+              }}
+              onClick={(e) => setSlash(detectSlash(e.target.value, e.target.selectionStart))}
               onKeyDown={onKeyDown}
               onPaste={onPaste}
               onContextMenu={onTextareaContextMenu}
