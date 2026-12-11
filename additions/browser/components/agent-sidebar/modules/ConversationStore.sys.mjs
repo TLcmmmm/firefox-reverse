@@ -409,6 +409,25 @@ export class ConversationStore {
   }
 
   /** 绑定/更新会话的工作目录。 */
+  /** 编辑重试：把会话截到前 keepCount 条，被编辑那条及其后的消息全部移除。 */
+  async truncateThread(id, keepCount) {
+    const d = await this._load();
+    const t = d.threads.find(x => x.id === id);
+    if (!t) {
+      throw new Error("conversation thread not found: " + id);
+    }
+    if (!Number.isInteger(keepCount) || keepCount < 0 || keepCount > t.messages.length) {
+      throw new Error("keepCount 越界");
+    }
+    const removed = t.messages.length - keepCount;
+    if (removed > 0) {
+      t.messages = t.messages.slice(0, keepCount);
+      t.updatedAt = nextTs();
+      await this._save();
+    }
+    return { thread: t, removed };
+  }
+
   async setThreadWorkspace(id, workspace) {
     const d = await this._load();
     const t = d.threads.find(x => x.id === id);

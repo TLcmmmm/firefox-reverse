@@ -48,6 +48,23 @@ const conversations = {
   appendMessage: async () => {},
   setThreadMode: async () => {},
 };
+const skill = {
+  list: async () => ({
+    ok: true,
+    count: 1,
+    returned: 1,
+    skills: [{
+      name: "captcha-solver",
+      description: "验证码滑块识别",
+      source: "user",
+      kind: "agents",
+      label: "Agents",
+      displayPath: "~/.agents/skills/captcha-solver",
+    }],
+    roots: [{ source: "user", kind: "agents", label: "Agents", path: "/tmp/home/.agents/skills", displayPath: "~/.agents/skills" }],
+  }),
+  prompt: async () => "【当前可用 Skills】captcha-solver",
+};
 
 const sidebar = fileURLToPath(new URL("../", import.meta.url));
 const temp = await mkdtemp(join(sidebar, "node_modules/.panel-live-test-"));
@@ -68,7 +85,7 @@ try {
   const { createRoot } = await import("react-dom/client");
   const { default: AgentPanel } = await import(pathToFileURL(join(temp, "AgentPanel.mjs")));
   root = createRoot(document.getElementById("root"));
-  root.render(React.createElement(AgentPanel, { conversations, session, store: {}, router: {}, buildClient: () => ({}) }));
+  root.render(React.createElement(AgentPanel, { conversations, session, skill, store: {}, router: {}, buildClient: () => ({}) }));
   const shown = () => ({
     confirm: !!document.querySelector(".agent-confirm"),
     live: document.querySelector(".msg__content--live")?.textContent || "",
@@ -95,6 +112,16 @@ try {
   await sleep(300);
   assert(shown().live.includes("新的进展"), "版本前进后显示更新");
 
+  // Skills 面板：本机/工作区元数据可见；点「使用」把明确的 Skill 调用意图写进草稿。
+  const skillsButton = [...document.querySelectorAll(".agent-ws button")].find(b => b.textContent.includes("技能"));
+  assert(skillsButton, "工作目录条里有「技能」入口");
+  skillsButton.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await sleep(120);
+  assert(document.querySelector(".agent-skills")?.textContent.includes("captcha-solver"), "Skills 面板显示本机 Skill 元数据");
+  document.querySelector(".agent-skills__use").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await sleep(80);
+  assert(document.querySelector("textarea")?.value.includes('Skill "captcha-solver"'), "点「使用」后 Skill 调用意图写入输入框草稿");
+
   // 已结束的回复带步骤记录时，侧栏只渲染步骤。引擎停下时补的说明（为什么停、接下来怎么办）由 AgentSession
   // 追加成步骤里的一段正文：展开和「只看结论」两种状态下都要看得见。
   const { AssistantBody } = await import(pathToFileURL(join(temp, "AgentPanel.mjs")));
@@ -111,7 +138,7 @@ try {
     })
   );
   assert(stopped.includes("模型的汇报") && stopped.includes("检测到循环") && stopped.includes("不再自动续跑"), "步骤记录里的停止说明渲染出来了");
-  console.log("panel live polling selftest: 6 passed");
+  console.log("panel live polling selftest: 9 passed");
 } finally {
   root?.unmount();
   await rm(temp, { recursive: true, force: true });

@@ -941,9 +941,18 @@ function toolTable() {
     // ───────── ⑧ Skills（内置逆向方法论 + 用户/工作区通用 Skill） ─────────
     T(
       "skill_list",
-      "列出当前可用 Skills。来源包括浏览器内置、~/.firefox-reverse/skills，以及工作目录下 .agents/skills 和 .firefox-reverse/skills。" +
-        "只返回名称/描述；用户指定某 Skill 时先查列表，再用 skill_get 按名读取正文。",
-      { type: "object", properties: {} },
+      "列出当前可用 Skills。来源包括浏览器内置、~/.agents/skills、~/.claude/skills、~/.codex/skills、~/.firefox-reverse/skills，" +
+        "以及工作目录下 .agents/.claude/.codex/.devin/.firefox-reverse/skills。只返回名称/描述等元数据；" +
+        "任务涉及专门领域但摘要里没看到合适 Skill 时，用 query 输入任务关键词检索；用户指定某 Skill 时用 skill_get 按名读取正文。",
+      {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "可选：按名称/描述/来源过滤，如 验证码、签名、APK、UI" },
+          limit: { type: "integer", description: "可选：本页最多返回多少条，默认 200，最大 500" },
+          offset: { type: "integer", description: "可选：从第几条开始，配合 nextOffset 翻页" },
+          refresh: { type: "boolean", description: "可选：true=绕过元数据缓存重新扫描" },
+        },
+      },
       b => b.skill && b.skill.list,
       (b, a, ctx) => b.skill.list(a, ctx),
       READ_ONLY

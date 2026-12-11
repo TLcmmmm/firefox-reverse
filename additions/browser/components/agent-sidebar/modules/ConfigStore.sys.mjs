@@ -396,7 +396,7 @@ export class ConfigStore {
   /** 改动型工具（page_eval/导航/网络/存JS/jsvmp）执行前是否需用户确认。
    *  默认 false = autoApprove（工作站自用、不打断）。开启则每次改动型调用弹确认。 */
   getConfirmTools() {
-    return this.b.getString(PREF_PREFIX + "confirmTools", "0") === "1";
+    return this.b.getString(PREF_PREFIX + "confirmTools", "1") === "1";
   }
   setConfirmTools(on) {
     this.b.setString(PREF_PREFIX + "confirmTools", on ? "1" : "0");

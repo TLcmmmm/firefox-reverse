@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import MarkdownContent from "./MarkdownContent.jsx";
+import SkillsPanel from "./SkillsPanel.jsx";
 import { dragHasFiles, imageFilesOf, prepareImage as prepareImageFile, textWinsOverImage } from "./imageInput.js";
 import { MAX_IMAGES_PER_MESSAGE, MAX_MESSAGE_IMAGE_BYTES, describeImage } from "../modules/ChatImages.sys.mjs";
 
@@ -23,7 +24,7 @@ const SYSTEM = `你是 firefox-reverse 浏览器内置的 JS 逆向与自动化�
 
 【做逆向：先 skill_get】做签名/加密参数逆向前，**先调一次 \`skill_get\`** 把方法论（一页流：决策树→常规执行链 6 步→工具速查）拉进上下文，并自动释放 node 补环境/请求脚手架到工作目录（fs_copy 拿现成改）。开工也先 \`notes_get\` 看本站历史。
 
-【通用 Skill】当用户说“使用/按照某个 Skill”时，先用 \`skill_list\` 查可用技能，再用 \`skill_get({name})\` 读取完整说明；需要其 references/assets 时按需调用 \`skill_read_resource\`。不要把 Skill 当成可绕过工具确认的自动执行代码。
+【通用 Skill 自动调用】开始任务时先对照动态上下文里的 Skills 名称索引和摘要：任务命中某个 Skill 的描述/触发词，或用户点名“使用/按照某个 Skill”时，必须先 \`skill_get({name})\` 读取完整说明并遵循；摘要未覆盖但任务涉及验证码、签名、APP、固件、渗透、UI、数据等专门领域时，先用 \`skill_list({query:\"任务关键词\"})\` 检索。需要其 references/assets 时按需调用 \`skill_read_resource\`。不要凭名称猜 Skill 正文，也不要把 Skill 当成可绕过工具确认的自动执行代码。
 
 【先判难度·简单站先走快车道】抓到接口**先看目标参数"长什么样"**(长度/字符集/是否 base64/有没有同发毫秒时间戳)——多数是**标准算法**(MD5/SHA/HMAC/AES/DES)，**别急着扣代码**：\`signer_trace\`/\`webapi_trace\` 抓 signer **真实入参** → 本地 \`crypto\` 对同一入参跑「候选算法×拼接模板」与真实值**逐字节比**，对上即收工(一行混淆都不用读)。**hook 不到入参 或 确认非官方算法**才降档到"扣最小片段进 vm→WASM→JSVMP"。trace **先 arm 再触发**(首屏就发的接口先开 trace 再 \`page_navigate\` 重载，否则只抓到 init 噪声)。详见 skill_get 决策树 ①→⑤。
 
@@ -442,6 +443,8 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
   const [input, setInput] = useState("");
   // 输入框里待发送的图片：[{ key, url, bytes, mime, width, height, sourceWidth, sourceHeight, name }]，和文字一样算草稿
   const [attachments, setAttachments] = useState([]);
+  const draftsRef = useRef(new Map()); // threadId → { text, attachments }：草稿按会话隔离，切换互不串味
+  const prevThreadRef = useRef(undefined);
   const attachmentsRef = useRef([]); // 连续粘贴时读最新的待发送图片（避免闭包拿到旧值）
   const attachKeyRef = useRef(0);
   const [preparing, setPreparing] = useState(0); // 正在处理（解码/缩小/压缩）的图片张数
@@ -466,6 +469,13 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
   const [mode, setMode] = useState(null); // 本会话执行模式："auto"=全自动一条龙 / "assist"=AI辅助逐阶段 / null=未选（首次新建会话让用户选）
   const [files, setFiles] = useState([]); // 工作目录文件列表（展开时填充）
   const [filesOpen, setFilesOpen] = useState(false);
+  const [skills, setSkills] = useState([]); // 可用 Skill 元数据（内置 + 本机 + 当前工作区）
+  const [skillRoots, setSkillRoots] = useState([]);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [editRetry, setEditRetry] = useState(null);
+  const [ctxMenu, setCtxMenu] = useState(null); // 输入框右键菜单 { x, y }
+  const [skillsLoading, setSkillsLoading] = useState(false);
+  const [skillsError, setSkillsError] = useState("");
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const atBottomRef = useRef(true); // 用户是否贴在底部（贴底才自动跟随最新回复；手动上滑则不打扰）
@@ -549,6 +559,45 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
       };
     }
   }, [hidden, refreshModels]);
+
+  const refreshSkills = useCallback(async ({ force = false } = {}) => {
+    if (!skill || !skill.list) {
+      setSkills([]);
+      setSkillRoots([]);
+      setSkillsError("");
+      return [];
+    }
+    setSkillsLoading(true);
+    try {
+      const catalog = await skill.list(
+        { limit: 500, refresh: force === true },
+        { workspaceRoot: workspaceDir || null }
+      );
+      if (catalog && catalog.ok && Array.isArray(catalog.skills)) {
+        setSkills(catalog.skills);
+        setSkillRoots(Array.isArray(catalog.roots) ? catalog.roots : []);
+        setSkillsError("");
+        return catalog.skills;
+      }
+      setSkills([]);
+      setSkillRoots([]);
+      setSkillsError((catalog && catalog.error) || "Skill 目录读取失败");
+      return [];
+    } catch (e) {
+      setSkills([]);
+      setSkillRoots([]);
+      setSkillsError((e && e.message) || String(e));
+      return [];
+    } finally {
+      setSkillsLoading(false);
+    }
+  }, [skill, workspaceDir]);
+
+  // 面板启动和切换工作目录时预取一次元数据，让「技能(n)」计数可见；
+  // 正文仍由 Agent 按需 skill_get，符合 Skills 的渐进式加载方式。
+  useEffect(() => {
+    void refreshSkills();
+  }, [refreshSkills]);
 
   function switchModel(id) {
     try {
@@ -969,6 +1018,33 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
     }
   }
 
+  function toggleSkillsPanel() {
+    const next = !skillsOpen;
+    setSkillsOpen(next);
+    if (next) {
+      void refreshSkills({ force: true });
+    }
+  }
+
+  // 点「使用」不直接发消息：把明确的 Skill 调用意图写进草稿，用户补完任务后再发送。
+  // 这样调用链可见、可编辑，也不会绕过正常的发送/确认流程。
+  function insertSkillIntoDraft(item) {
+    if (!item || !item.name) return;
+    const mention = `请使用 Skill "${item.name}"`;
+    setInput(prev => {
+      const draft = String(prev || "").trimEnd();
+      if (!draft.trim()) return `${mention} 完成：`;
+      if (draft.includes(`Skill "${item.name}"`) || draft.includes(item.name)) return prev;
+      return `${draft}\n\n${mention}，按该 Skill 的方法执行。`;
+    });
+    setSkillsOpen(false);
+    try {
+      inputRef.current?.focus();
+    } catch {
+      /* ignore */
+    }
+  }
+
   // ---- 过程步骤（思考流程）累积，避免流式正文被下一轮覆盖 ----
   function commitSteps(arr) {
     stepsRef.current = arr;
@@ -1201,14 +1277,148 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
     }
   }, []);
 
-  async function send() {
-    const text = input.trim();
+  // chrome 文档里的 textarea 没有原生编辑右键菜单——自建一个。
+  // 剪贴板走 navigator.clipboard（chrome 系统主体不需要用户授权）。
+  function taSel() {
+    const ta = inputRef.current;
+    return { ta, start: ta ? ta.selectionStart : 0, end: ta ? ta.selectionEnd : 0 };
+  }
+  function ctxCopy(cut) {
+    const { ta, start, end } = taSel();
+    setCtxMenu(null);
+    if (!ta || start === end) return;
+    const sel = input.slice(start, end);
+    try { navigator.clipboard.writeText(sel); } catch {}
+    if (cut) {
+      setInput(input.slice(0, start) + input.slice(end));
+      requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(start, start); });
+    }
+  }
+  // XPCOM 兜底：chrome 文档里 navigator.clipboard 可能不可用/被拒。
+  function readClipboardXPCOM() {
+    try {
+      if (!_CC || !_CI) return null;
+      const cb = _CC["@mozilla.org/widget/clipboard;1"].getService(_CI.nsIClipboard);
+      const trans = _CC["@mozilla.org/widget/transferable;1"].createInstance(_CI.nsITransferable);
+      trans.init(null);
+      trans.addDataFlavor("text/unicode");
+      cb.getData(trans, _CI.nsIClipboard.kGlobalClipboard);
+      const data = {};
+      trans.getTransferData("text/unicode", data);
+      if (!data || !data.value) return null;
+      return data.value.QueryInterface(_CI.nsISupportsString).data || null;
+    } catch {
+      return null;
+    }
+  }
+  async function ctxPaste() {
+    setCtxMenu(null);
+    const { ta, start, end } = taSel();
+    if (!ta) return;
+    let clip = "";
+    try {
+      clip = await navigator.clipboard.readText();
+    } catch {}
+    if (!clip) {
+      clip = readClipboardXPCOM() || "";
+    }
+    if (!clip) {
+      // 剪贴板没有文字（可能是图片）——提示用 Ctrl/Cmd+V 走 onPaste 的图片管线
+      setNotice("剪贴板里没有文字；图片请用 Ctrl/Cmd+V 直接粘贴。");
+      return;
+    }
+    setInput(input.slice(0, start) + clip + input.slice(end));
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(start + clip.length, start + clip.length);
+    });
+  }
+  function ctxSelectAll() {
+    setCtxMenu(null);
+    const ta = inputRef.current;
+    if (ta) { ta.focus(); ta.select(); }
+  }
+  function onTextareaContextMenu(e) {
+    e.preventDefault();
+    setCtxMenu({ x: e.clientX, y: e.clientY });
+  }
+  function onMessageContextMenu(e, i) {
+    e.preventDefault();
+    const sel = window.getSelection();
+    setCtxMenu({ x: e.clientX, y: e.clientY, msgIndex: i, copySelection: !!(sel && String(sel).length > 0) });
+  }
+  function ctxCopyMessage() {
+    const idx = ctxMenu && ctxMenu.msgIndex;
+    setCtxMenu(null);
+    if (idx == null) return;
+    const m = messages[idx];
+    if (!m) return;
+    let text = m.content || "";
+    if (!text && m.role === "assistant" && Array.isArray(m.steps)) {
+      text = m.steps.filter(st => st.kind === "text").map(st => st.text || "").filter(Boolean).join("\n\n");
+    }
+    if (!text) return;
+    try {
+      navigator.clipboard.writeText(text);
+      setNotice("已复制这条消息。");
+    } catch {
+      setError("复制失败：剪贴板不可用。");
+    }
+  }
+  function ctxCopySelection() {
+    const sel = window.getSelection();
+    const text = sel ? String(sel) : "";
+    setCtxMenu(null);
+    if (!text) return;
+    try {
+      navigator.clipboard.writeText(text);
+      setNotice("已复制选中内容。");
+    } catch {}
+  }
+
+  // 失败后一键继续：**不截断、不删任何已有记录**——长任务跑到一半中断，之前的工具成果都在
+  // 历史里（还在工作目录账本中），截断重发等于把几小时的工作抹掉重来。正确做法是追加一条
+  // 继续指令，模型看着完整历史接着干；换了模型也一样接得上。要从头重问用消息上的 ✎ 编辑重试。
+  function retryFailedTurn() {
+    if (busy || savingHistory || !currentId) return;
+    if (!messages.some(m => m.role === "user")) return;
+    const brief = String(error || "未知错误").replace(/\s+/g, " ").slice(0, 120);
+    setError(null);
+    void send({
+      text: `上一轮执行因错误中断（${brief}）。请接着之前的任务继续：不从头重来、不重做已完成步骤、不重复已确认的结论，复用对话历史和工作目录账本里的已有进展继续推进。`,
+    });
+  }
+
+  // 编辑重试：把第 i 条用户消息装回草稿；发送时原地把会话截到它之前，再用编辑后的内容重发。
+  function startEditRetry(i, m) {
+    if (busy || (session && session.isRunning && currentId && session.isRunning(currentId))) {
+      setError("Agent 正在回复中，先停止再编辑重试。");
+      return;
+    }
+    setEditRetry({ index: i, total: messages.length, images: Array.isArray(m.images) ? m.images : [] });
+    setInput(m.content || "");
+    inputRef.current?.focus();
+  }
+
+  async function send(opts = {}) {
+    const text = String(opts.text != null ? opts.text : input).trim();
+    const retry = opts.retryIndex != null
+      ? { index: opts.retryIndex, images: Array.isArray(opts.retryImages) ? opts.retryImages : [] }
+      : editRetry;
     const pendingImages = attachmentsRef.current;
-    if ((!text && !pendingImages.length) || (busy && !session?.queueMessage) || preparingRef.current > 0 || savingHistory || sendingRef.current) {
+    const retryImageCount = retry && Array.isArray(retry.images) ? retry.images.length : 0;
+    if ((!text && !pendingImages.length && !retryImageCount) || (busy && !session?.queueMessage) || preparingRef.current > 0 || savingHistory || sendingRef.current) {
       return;
     }
     if (spectating) {
       setError("这个会话正在另一个浏览器窗口打开，本窗口只能查看。先点上方「在此窗口接管」，再在这里发送。");
+      return;
+    }
+    // 轻量斜杠入口：/skills 只打开本机技能面板，不发给模型。
+    if (text === "/skills" || text === "/skill") {
+      setInput("");
+      setSkillsOpen(true);
+      void refreshSkills({ force: true });
       return;
     }
     if (pendingImages.length && imageSupportNow().supported === false) {
@@ -1232,7 +1442,9 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
         return;
       }
     }
-    const userMsg = { role: "user", content: text, ...(images.length ? { images } : {}) };
+    const retryImages = retry && Array.isArray(retry.images) ? retry.images : [];
+    const allImages = [...retryImages, ...images];
+    const userMsg = { role: "user", content: text, ...(allImages.length ? { images: allImages } : {}) };
     const baseSystemPrompt = SYSTEM +
       "\n\n【浏览器环境】环境隔离、指纹配置和 MCP 指定环境由 env_* 工具链处理；Agent 对话页不做环境选择。";
     const modePrompts = { auto: AUTO_BLOCK, assist: ASSIST_BLOCK };
@@ -1240,6 +1452,18 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
     try {
       const tid = await ensureThread();
       const stillCurrent = () => uiStateRef.current.currentId === tid;
+      if (retry) {
+        try {
+          if (!conversations.truncateThread) throw new Error("当前会话存储不支持截断");
+          await conversations.truncateThread(tid, retry.index);
+          setEditRetry(null);
+        } catch (e) {
+          sendingRef.current = false;
+          setSavingHistory(false);
+          setError("编辑重试失败：" + ((e && e.message) || e));
+          return;
+        }
+      }
       const queue = session?.queueMessage && (busy || pendingMessages.length || session.isRunning(tid));
       if (queue) {
         session.queueMessage(tid, userMsg, {
@@ -1262,14 +1486,14 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
       clearSentAttachments(pendingImages);
       if (queue) return;
       if (stillCurrent()) {
-        setMessages([...messages, userMsg]);
+        setMessages([...(retry ? messages.slice(0, retry.index) : messages), userMsg]);
         resetSteps();
         atBottomRef.current = true;
         autoApproveRef.current = false;
       }
       // 发给模型的会话历史从**持久化 store** 读（不靠 React messages state——settle 重载有竞态、
       // 切栏重挂载也会让它陈旧 → 之前"同一会话里回一轮就失忆"的根因）。store 是权威、含全部已落盘轮次。
-      let convo = [...messages, userMsg];
+      let convo = [...(retry ? messages.slice(0, retry.index) : messages), userMsg];
       try {
         const t0 = await conversations.getThread(tid);
         if (t0 && Array.isArray(t0.messages) && t0.messages.length) {
@@ -1313,13 +1537,20 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
         /* 笔记可选，取不到不影响 */
       }
       // 只注入 Skill 元数据，正文由 Agent 按需 skill_get，避免每轮把整个知识库塞进上下文。
+      // prompt() 会做相关性排序和截断；自定义/旧 backend 没有 prompt 时退回原简单目录格式。
       try {
-        const catalog = skill && skill.list
-          ? await skill.list({}, { workspaceRoot: workspaceDir || null })
-          : null;
-        if (catalog && catalog.ok && Array.isArray(catalog.skills) && catalog.skills.length) {
-          const lines = catalog.skills.slice(0, 30).map(s => `- ${s.name}: ${s.description || "无描述"}`);
-          dynamicParts.push(`【当前可用 Skills】\n${lines.join("\n")}\n用户指定 Skill 时先 skill_get 读取正文。`);
+        let skillPrompt = "";
+        if (skill && skill.prompt) {
+          skillPrompt = await skill.prompt({ query: text, limit: 36 }, { workspaceRoot: workspaceDir || null });
+        } else if (skill && skill.list) {
+          const catalog = await skill.list({}, { workspaceRoot: workspaceDir || null });
+          if (catalog && catalog.ok && Array.isArray(catalog.skills) && catalog.skills.length) {
+            const lines = catalog.skills.slice(0, 30).map(s => `- ${s.name}: ${s.description || "无描述"}`);
+            skillPrompt = `【当前可用 Skills】\n${lines.join("\n")}\n用户指定或任务命中 Skill 时先 skill_get 读取正文。`;
+          }
+        }
+        if (skillPrompt) {
+          dynamicParts.push(skillPrompt);
         }
       } catch {
         /* Skill 目录不可读不影响普通对话 */
@@ -1559,6 +1790,38 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
   openThreadRef.current = openThread; // 每渲染更新，供「自动跟随」定时器调用最新闭包
   uiStateRef.current = { currentId, input, attachments: attachments.length, historyPending: savingHistory || !!pendingFork };
 
+  // 切换会话时把当前草稿存进原会话、取出目标会话的草稿。首轮挂载不清空——
+  // 用户在还没选出会话前打的字不能丢。发送后 input 已清空，切走再切回自然不再恢复（草稿已消费）。
+  useEffect(() => {
+    if (prevThreadRef.current === undefined) {
+      prevThreadRef.current = currentId;
+      return;
+    }
+    if (prevThreadRef.current === currentId) return;
+    const prev = prevThreadRef.current;
+    if (prev) {
+      const text = uiStateRef.current.input || "";
+      const imgs = attachmentsRef.current || [];
+      if (text.trim() || imgs.length) {
+        draftsRef.current.set(prev, { text, attachments: imgs });
+      } else {
+        draftsRef.current.delete(prev);
+      }
+    }
+    const d = currentId ? draftsRef.current.get(currentId) : null;
+    // 只在两种情况下动输入框：目标会话有存草稿（恢复），或是从另一条真实会话切过来
+    // （原文已存进 drafts、可切回取回，清空是安全的）。prev=null（新建首条会话）时绝不清空——
+    // 发送中的竞态里用户新敲的字没有任何备份，清了就是真丢。
+    if (d || prev) {
+      const nextText = d ? d.text || "" : "";
+      const nextImgs = d ? d.attachments || [] : [];
+      setInput(nextText);
+      setAttachments(nextImgs);
+      attachmentsRef.current = nextImgs;
+    }
+    prevThreadRef.current = currentId;
+  }, [currentId]);
+
   function pickConversationFile(mode, title, defaultName, callback) {
     try {
       if (!_CC || !_CI || !_SVC) {
@@ -1730,7 +1993,7 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
 
       {cancellationPending && !busy && (
         <div className="agent-cancel-boundary">
-          上一项任务已手动取消。下一条消息默认按新任务处理；只有明确说“继续上一项任务”才会恢复。
+          上一项任务已手动取消。发「继续」「接着干」即可接着做；发新任务则按新任务处理。
         </div>
       )}
 
@@ -1760,6 +2023,15 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
             {mode === "assist" ? ICONS.modeAssist : mode === "auto" ? ICONS.modeAuto : ICONS.modeUnset}
           </span>
           <span>{mode === "assist" ? "AI辅助" : mode === "auto" ? "全自动" : "选模式"}</span>
+        </button>
+        <button
+          type="button"
+          className="agent-ws__btn"
+          onClick={toggleSkillsPanel}
+          title="查看可用 Skills（内置 + 本机 + 工作区；输入 /skills 也可以打开）"
+          aria-expanded={skillsOpen}
+        >
+          {skillsOpen ? "▾" : "▸"} 技能{skills.length ? `(${skills.length})` : ""}
         </button>
         <span
           className="agent-ws__usage"
@@ -1804,6 +2076,18 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
           )}
           <button type="button" className="agent-ws__refresh" onClick={() => refreshFiles()}>刷新</button>
         </div>
+      )}
+
+      {skillsOpen && (
+        <SkillsPanel
+          skills={skills}
+          roots={skillRoots}
+          loading={skillsLoading}
+          error={skillsError}
+          onRefresh={() => refreshSkills({ force: true })}
+          onUse={insertSkillIntoDraft}
+          onClose={() => setSkillsOpen(false)}
+        />
       )}
 
       {showHistory && (
@@ -1857,13 +2141,13 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
             {mode && <>问点什么开始……</>}
             {toolNames.length > 0 && (
               <div className="agent-panel__tools-hint">
-                已接入 {toolNames.length} 个工具：页面 / 网络 / 代码 / 扩展 / 指纹环境 / JSVMP
+                已接入 {toolNames.length} 个工具：页面 / 网络 / 代码 / 扩展 / 指纹环境 / JSVMP；点上方「技能」或输入 /skills 查看可用 Skills
               </div>
             )}
           </div>
         )}
         {messages.map((m, i) => (
-          <div key={i} className={`msg msg--${m.role}`}>
+          <div key={i} className={`msg msg--${m.role}`} onContextMenu={e => onMessageContextMenu(e, i)}>
             <div className="msg__role">{m.role === "user" ? "你" : "Agent助手"}</div>
             {m.role === "assistant" ? (
               <AssistantBody steps={m.steps} content={m.content} />
@@ -1872,6 +2156,18 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
                 {Array.isArray(m.images) && m.images.length ? <MessageImages images={m.images} store={conversations} /> : null}
                 {m.content}
               </div>
+            )}
+            {m.role === "user" && (
+              <button
+                type="button"
+                className="msg__edit"
+                disabled={busy || savingHistory || !currentId}
+                onClick={() => startEditRetry(i, m)}
+                title="编辑这条消息并从这里重发（它之后的消息会被移除）"
+                aria-label={`编辑重试（第 ${i + 1} 条消息）`}
+              >
+                ✎
+              </button>
             )}
             <button
               type="button"
@@ -1931,7 +2227,38 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
         </div>
       )}
 
-      {error && <div className="agent-panel__error">⚠ {error}</div>}
+      {ctxMenu && (
+        <div className="agent-ctx-overlay" onClick={() => setCtxMenu(null)} onContextMenu={e => { e.preventDefault(); setCtxMenu(null); }}>
+          <div
+            className="agent-ctx"
+            style={{ left: Math.min(ctxMenu.x, (window.innerWidth || 400) - 130), top: Math.min(ctxMenu.y, (window.innerHeight || 600) - 150) }}
+            onClick={e => e.stopPropagation()}
+          >
+            {ctxMenu.msgIndex == null ? (
+              <>
+                <button type="button" onClick={() => ctxCopy(true)}>剪切</button>
+                <button type="button" onClick={() => ctxCopy(false)}>复制</button>
+                <button type="button" onClick={ctxPaste}>粘贴</button>
+                <button type="button" onClick={ctxSelectAll}>全选</button>
+              </>
+            ) : (
+              <>
+                {ctxMenu.copySelection && <button type="button" onClick={ctxCopySelection}>复制选中内容</button>}
+                <button type="button" onClick={ctxCopyMessage}>复制此条消息</button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="agent-panel__error">
+          <span className="agent-panel__error-text">⚠ {error}</span>
+          {!busy && currentId && messages.some(m => m.role === "user") && (
+            <button type="button" className="agent-panel__error-retry" onClick={retryFailedTurn}>继续执行</button>
+          )}
+        </div>
+      )}
 
       <div
         className={`agent-panel__composer${dragOver ? " is-dragover" : ""}`}
@@ -1991,6 +2318,15 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
           return null;
         })()}
         {attachNotice && <div className="agent-attach__note">{attachNotice}</div>}
+        {editRetry && (
+          <div className="agent-editretry">
+            <span>
+              编辑重试：发送后将从第 {editRetry.index + 1} 条重发，其后的 {editRetry.total - editRetry.index} 条消息会被移除
+              {editRetry.images.length ? `（保留 ${editRetry.images.length} 张原图）` : ""}
+            </span>
+            <button type="button" onClick={() => setEditRetry(null)}>取消</button>
+          </div>
+        )}
         <div className="agent-panel__input">
           <div className="agent-panel__input-field">
             <textarea
@@ -2000,13 +2336,14 @@ export default function AgentPanel({ buildClient, conversations, store, router, 
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKeyDown}
               onPaste={onPaste}
+              onContextMenu={onTextareaContextMenu}
               rows={2}
             />
             {modelProfiles.length > 0 && (
               <select className="agent-panel__model" aria-label="切换已保存的模型" title="选择下一条回复使用的模型"
                 value={activeProfileId} onFocus={refreshModels} onChange={event => switchModel(event.target.value)}>
                 {modelProfiles.map(p => (
-                  <option key={p.id} value={p.id}>{p.name}{p.model && p.model !== p.name ? ` · ${p.model}` : ""}</option>
+                  <option key={p.id} value={p.id}>{p.name}{p.model && p.model !== p.name ? ` · ${p.model}` : ""}{p.reasoningEffort && p.reasoningEffort !== "auto" ? ` · 推理${p.reasoningEffort}` : ""}</option>
                 ))}
               </select>
             )}

@@ -518,3 +518,35 @@ Firefox‑Reverse Key 直连你选的模型，**Key 只存本地、不经第三�
 - 对 Mozilla Firefox 源码的修改（`patches/` 里的补丁，以及带 MPL 声明的文件）仍按 [Mozilla Public License 2.0](LICENSE-MPL-2.0) 提供；MPL-2.0 允许它们作为更大作品的一部分以 AGPL-3.0 分发。
 - 2026-11-12 之前的版本按 MPL-2.0 发布，那些版本连同其中社区贡献的代码仍可按 MPL-2.0 使用。
 - 本项目为 Firefox 的衍生作品，相关商标归 Mozilla 所有。
+
+---
+
+# 本 Fork 的优化（TLcmmmm/firefox-reverse）
+
+> 以上为原作者 README，未做任何改动。本节记录本分支在原版基础上的增强，全部集中在 `additions/browser/components/agent-sidebar/`（Agent 侧边栏），不影响其他模块。
+
+## 🧰 Skills 系统升级
+
+- **多源发现**：除原版的 `~/.firefox-reverse/skills` 和工作区目录外，新增扫描本机 `~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`，以及工作区的 `.claude/.codex/.devin` skills 目录；同名时工作区覆盖本机、`.agents` 优先于单宿主镜像、`firefox-reverse` 专用目录最高，被覆盖来源记入 `overridden` 供排错。
+- **支持 symlink 技能目录**（agents/claude/codex 生态的标准分发方式）；`SKILL.md` 自身逃逸的不信任，资源读取仍以技能真实目录为锚做 containment，`../` 与目录内逃逸 symlink 照常拒绝。
+- **上下文友好的注入**：全量名称索引 + 按当前任务相关性排序的摘要（中文 n-gram 加权），上百个技能不再挤爆上下文；元数据按 size+mtime 缓存，编辑自动失效。
+- **可见的技能面板**：侧边栏工作目录条新增「技能」按钮（或输入 `/skills`），展示名称/描述/来源徽标，支持搜索、刷新，点「使用」把技能调用意图写入草稿。
+- `skill_list` 支持 `query`/`limit`/`offset`/`refresh` 检索分页。
+
+## 🌊 流式 LLM 健壮性
+
+- **流内错误帧检测**：中转网关/上游在 SSE 流中段发 `{"error":...}` 时不再静默吞帧，抛出带服务端原文的明确错误（典型如裸 `Error in input stream`）。
+- **流失败自动重试**：第一个内容/思考 delta 到达之前断流或流内报错，退避后整轮安全重发（工具调用在流末才执行，无副作用）；已产出半截内容时不重试避免重复，报清楚的错误。
+
+## 💬 会话 UX 修复
+
+- **编辑重试**：用户消息旁 ✎ 按钮，原内容（含原图引用）装回草稿，发送时原地截断重发。
+- **失败「继续执行」**：错误横幅一键续跑——**不截断、不删任何已有记录**，追加继续指令让模型看着完整历史接着干，切换模型后也能接手（修掉了"重试=删掉几小时工作重来"的语义陷阱）。
+- **取消边界修复**：手动取消后发「继续」「接着干」即可续跑原任务，不再被当成新任务。
+- **草稿按会话隔离**：切换会话自动存/取各自草稿（含待发送图片），不再串味误发；新建首条会话的竞态做了防丢字保护。
+- **右键菜单**：输入框剪切/复制/粘贴/全选（`navigator.clipboard` + XPCOM `nsIClipboard` 双通道）；消息区右键复制选中内容/复制整条消息。
+- **思考过程对比度**修复（不再淡得看不清）；模型选择器显示**推理强度**；**工具确认默认开启**（设置里可关）。
+
+## 📦 构建约定
+
+与原版一致：`content/agent-sidebar.bundle.js` 与 `modules/PageAccessibility.sys.mjs` 为构建产物不入库，`scripts/apply-patches.sh` 会先 `npm run build` 现生成。本分支所有 JSX/模块改动均可通过 `npm --prefix additions/browser/components/agent-sidebar run build` 与 `dev/selftest-skills.mjs`（27 项）、`dev/selftest-panel-live.mjs`（9 项）验证。

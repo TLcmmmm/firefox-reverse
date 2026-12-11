@@ -28,8 +28,11 @@ const { setTimeout: _setTimeout, clearTimeout: _clearTimeout } = ChromeUtils.imp
 const NOTIFY_THROTTLE_MS = 50; // 流式 delta/reasoning 最多 ~20 次/秒推给 UI——避免每 token 跨 realm 调用把内容进程压垮
 const CANCELLED_TURN_BOUNDARY =
   "【手动取消边界】上一项任务已被用户明确手动取消。此前未完成事项只能作为历史背景，" +
-  "不得自动恢复、补做或继续调用工具。请把最新一条用户消息视为新的独立请求；" +
-  "只有当最新消息明确要求‘继续/恢复上一项任务’时，才可以接着执行被取消的任务。";
+  "不得主动恢复、补做或继续调用工具。但用户取消后最常见的就是让它接着干：" +
+  "最新一条消息是继续类指令——「继续」「接着」「接着干/接着做」「往下」「接着说」「continue」「go on」等——" +
+  "或任何要求继续/恢复上一项任务的表述时，必须接着被取消的任务往下做：" +
+  "不从头重来、不重做已完成的工具调用和已确认的结论，直接复用已有进展续做。" +
+  "只有与上一项任务明显无关的全新请求，才按新任务独立处理。";
 
 let _router = null;
 function router() {
@@ -644,12 +647,29 @@ export const agentSession = {
           }
           try {
             const backends = getBackends() || {};
-            const catalog = backends.skill && backends.skill.list
-              ? await backends.skill.list({}, { workspaceRoot: workspaceRoot || null })
-              : null;
-            if (catalog && catalog.ok && Array.isArray(catalog.skills) && catalog.skills.length) {
-              const lines = catalog.skills.slice(0, 30).map(sk => `- ${sk.name}: ${sk.description || "无描述"}`);
-              dynamicParts.push(`【当前可用 Skills】\n${lines.join("\n")}\n用户指定 Skill 时先 skill_get 读取正文。`);
+            const followUpQuery = (followUps || []).map(entry => {
+              const content = entry?.message?.content;
+              if (typeof content === "string") return content;
+              if (Array.isArray(content)) {
+                return content.filter(b => b && b.type === "text").map(b => b.text || "").join("\n");
+              }
+              return "";
+            }).join("\n");
+            let skillPrompt = "";
+            if (backends.skill && backends.skill.prompt) {
+              skillPrompt = await backends.skill.prompt(
+                { query: followUpQuery, limit: 36 },
+                { workspaceRoot: workspaceRoot || null }
+              );
+            } else if (backends.skill && backends.skill.list) {
+              const catalog = await backends.skill.list({}, { workspaceRoot: workspaceRoot || null });
+              if (catalog && catalog.ok && Array.isArray(catalog.skills) && catalog.skills.length) {
+                const lines = catalog.skills.slice(0, 30).map(sk => `- ${sk.name}: ${sk.description || "无描述"}`);
+                skillPrompt = `【当前可用 Skills】\n${lines.join("\n")}\n用户指定或任务命中 Skill 时先 skill_get 读取正文。`;
+              }
+            }
+            if (skillPrompt) {
+              dynamicParts.push(skillPrompt);
             }
           } catch {
             /* Skill 目录可选 */

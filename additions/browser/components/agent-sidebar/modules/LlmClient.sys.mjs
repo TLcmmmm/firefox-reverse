@@ -658,20 +658,38 @@ export class LlmClient {
 
         if (streaming) {
           // 流式读取期间，每段数据都 bump() 重置看门狗（见 _readStream 的 onActivity）。
+          // 产出追踪：第一个内容/思考 delta 到达前流就断了，整轮重发是安全的——
+          // 工具调用在流末才执行、UI 上还没有半截正文，重试不会产生重复输出。
+          let emitted = false;
+          const tap = fn =>
+            typeof fn === "function"
+              ? (...args) => {
+                  emitted = true;
+                  return fn(...args);
+                }
+              : fn;
+          const onDeltaTapped = tap(opts.onDelta);
+          const onReasoningTapped = tap(opts.onReasoning);
           try {
             if (this.protocol === PROTOCOLS.ANTHROPIC) {
-              return await this._readStreamAnthropic(resp, opts.onDelta, bump);
+              return await this._readStreamAnthropic(resp, onDeltaTapped, bump);
             }
             if (this.protocol === PROTOCOLS.OPENAI_RESPONSES) {
-              return await this._readStreamResponses(resp, opts.onDelta, opts.onReasoning, bump);
+              return await this._readStreamResponses(resp, onDeltaTapped, onReasoningTapped, bump);
             }
             if (this.protocol === PROTOCOLS.GEMINI) {
-              return await this._readStreamGemini(resp, opts.onDelta, opts.onReasoning, bump);
+              return await this._readStreamGemini(resp, onDeltaTapped, onReasoningTapped, bump);
             }
-            return await this._readStream(resp, opts.onDelta, opts.onReasoning, bump);
+            return await this._readStream(resp, onDeltaTapped, onReasoningTapped, bump);
           } catch (e) {
             if (opts.signal && opts.signal.aborted) {
               throw new LlmError("request aborted", { cause: e }); // 用户「停止」
+            }
+            if (!emitted && attempt < maxAttempts) {
+              // 一字未出就断流/服务端流内报错（如中转上游抖动）→ 退避后整轮重发
+              lastErr = e instanceof LlmError ? e : new LlmError(`流式响应中断：${(e && e.message) || e}`, { cause: e });
+              await this._delay(700 * attempt, opts.signal);
+              continue;
             }
             if (stalled) {
               throw new LlmError(
@@ -761,6 +779,12 @@ export class LlmClient {
         chunk = JSON.parse(data);
       } catch {
         continue;
+      }
+      // 中转网关/上游在流中段出错时会发 {"error":{...}} 帧：不能静默吞掉——抛出后由外层
+      // 按「尚未产出内容的流失败可整轮重试」处理，最终失败也把服务端原文带给用户。
+      if (chunk && chunk.error) {
+        const serverMsg = (chunk.error && chunk.error.message) || String(chunk.error);
+        throw new LlmError(`服务端流式错误：${serverMsg}`, { status: chunk.error.code || chunk.error.type || "stream" });
       }
       const choice = chunk.choices && chunk.choices[0];
       const delta = (choice && choice.delta) || {};

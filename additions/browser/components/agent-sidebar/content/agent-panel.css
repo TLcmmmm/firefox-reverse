@@ -299,7 +299,8 @@ body {
   gap: 3px;
 }
 
-.msg__fork {
+.msg__fork,
+.msg__edit {
   display: inline-grid;
   place-items: center;
   width: 26px;
@@ -311,11 +312,13 @@ body {
   color: var(--in-content-deemphasized-text, GrayText);
   cursor: pointer;
 }
-.msg__fork:is(:hover, :focus-visible):enabled {
+.msg__fork:is(:hover, :focus-visible):enabled,
+.msg__edit:is(:hover, :focus-visible):enabled {
   color: var(--in-content-page-color, FieldText);
   background: var(--in-content-button-background-hover, rgba(128,128,128,0.18));
 }
-.msg__fork:disabled {
+.msg__fork:disabled,
+.msg__edit:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -634,7 +637,7 @@ body {
   margin-top: 3px;
   font-size: 0.88em;
   font-style: italic;
-  color: var(--in-content-deemphasized-text, GrayText);
+  color: color-mix(in srgb, var(--in-content-page-color, FieldText) 82%, var(--in-content-deemphasized-text, GrayText));
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 38vh;
@@ -1174,6 +1177,174 @@ body {
 }
 .agent-ws__refresh:hover {
   background: var(--in-content-button-background-hover, rgba(128,128,128,0.18));
+}
+
+/* ──────────────────────────────────────────────────────────
+   Skills 元数据面板
+   ────────────────────────────────────────────────────────── */
+.agent-skills {
+  display: flex;
+  flex-direction: column;
+  max-height: 285px;
+  border-bottom: 1px solid var(--in-content-border-color, ThreeDShadow);
+  background: var(--in-content-box-background, Field);
+  font-size: 0.80em;
+}
+.agent-skills__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--in-content-border-color, ThreeDShadow) 65%, transparent);
+}
+.agent-skills__title {
+  flex: none;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.agent-skills__head input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 7px;
+  border: 1px solid var(--in-content-border-color, ThreeDShadow);
+  border-radius: 6px;
+  background: var(--in-content-page-background, Field);
+  color: inherit;
+  font: inherit;
+}
+.agent-skills__head button {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--in-content-border-color, ThreeDShadow);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.agent-skills__head button:hover:not(:disabled) {
+  background: var(--in-content-button-background-hover, rgba(128,128,128,0.18));
+}
+.agent-skills__head button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.agent-skills__head .agent-skills__close {
+  width: 24px;
+  padding: 2px 0;
+  border: none;
+  border-radius: 50%;
+  color: var(--in-content-deemphasized-text, GrayText);
+  font-size: calc(15px * var(--frx-font-scale, 1));
+}
+.agent-skills__error {
+  padding: 5px 10px;
+  color: #d70022;
+  border-bottom: 1px solid color-mix(in srgb, #d70022 25%, transparent);
+  background: color-mix(in srgb, #d70022 7%, transparent);
+}
+.agent-skills__list {
+  overflow-y: auto;
+  min-height: 0;
+}
+.agent-skills__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--in-content-border-color, ThreeDShadow) 55%, transparent);
+}
+.agent-skills__item:first-child {
+  border-top: none;
+}
+.agent-skills__itemmain {
+  flex: 1;
+  min-width: 0;
+}
+.agent-skills__namerow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.agent-skills__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 650;
+  color: var(--in-content-page-color, FieldText);
+}
+.agent-skills__badge,
+.agent-skills__shadowed {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 0.78em;
+  line-height: 1.5;
+  background: color-mix(in srgb, var(--in-content-primary-button-background, Highlight) 12%, transparent);
+  color: var(--in-content-deemphasized-text, GrayText);
+}
+.agent-skills__badge.is-builtin {
+  background: color-mix(in srgb, #8b5cf6 15%, transparent);
+}
+.agent-skills__shadowed {
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+}
+.agent-skills__desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 3px;
+  line-height: 1.45;
+  color: var(--in-content-page-color, FieldText);
+  overflow-wrap: anywhere;
+}
+.agent-skills__path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+  color: var(--in-content-deemphasized-text, GrayText);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.88em;
+}
+.agent-skills__use {
+  flex: none;
+  margin-top: 2px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--in-content-primary-button-background, Highlight) 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--in-content-primary-button-background, Highlight) 9%, transparent);
+  color: var(--in-content-page-color, FieldText);
+  font: inherit;
+  cursor: pointer;
+}
+.agent-skills__use:hover {
+  background: color-mix(in srgb, var(--in-content-primary-button-background, Highlight) 17%, transparent);
+}
+.agent-skills__empty {
+  padding: 14px 12px;
+  color: var(--in-content-deemphasized-text, GrayText);
+  line-height: 1.5;
+}
+.agent-skills__emptyhint {
+  margin-top: 6px;
+  font-size: 0.9em;
+}
+.agent-skills__emptyhint code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92em;
+}
+.agent-skills__roots {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--in-content-border-color, ThreeDShadow) 65%, transparent);
+  color: var(--in-content-deemphasized-text, GrayText);
+  font-size: 0.86em;
 }
 
 /* ──────────────────────────────────────────────────────────
@@ -2088,4 +2259,94 @@ body {
   .settings-pane__profilebar button { padding: 0 6px; }
   .settings-pane__modelrow { flex-wrap: wrap; }
   .settings-pane__btn-ghost { width: 100%; }
+}
+
+/* 编辑重试提示条 */
+.msg__edit {
+  font-size: 13px;
+  line-height: 1;
+}
+.agent-editretry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 6px;
+  padding: 5px 9px;
+  border: 1px solid color-mix(in srgb, var(--in-content-primary-button-background, Highlight) 40%, transparent);
+  border-radius: var(--frx-radius-sm, 6px);
+  background: color-mix(in srgb, var(--in-content-primary-button-background, Highlight) 8%, transparent);
+  font-size: 0.82em;
+  line-height: 1.4;
+}
+.agent-editretry span {
+  flex: 1;
+  min-width: 0;
+}
+.agent-editretry button {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--in-content-border-color, ThreeDShadow);
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.agent-editretry button:hover {
+  background: var(--in-content-button-background-hover, rgba(128,128,128,0.18));
+}
+
+/* 错误横幅内的重试按钮 */
+.agent-panel__error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-panel__error-text {
+  flex: 1;
+  min-width: 0;
+}
+.agent-panel__error-retry {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid color-mix(in srgb, #d70022 45%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, #d70022 8%, transparent);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.agent-panel__error-retry:hover {
+  background: color-mix(in srgb, #d70022 16%, transparent);
+}
+
+/* 输入框右键编辑菜单 */
+.agent-ctx-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.agent-ctx {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  min-width: 108px;
+  padding: 4px;
+  border: 1px solid var(--in-content-border-color, ThreeDShadow);
+  border-radius: 7px;
+  background: var(--in-content-box-background, Field);
+  box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+}
+.agent-ctx button {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.agent-ctx button:hover {
+  background: var(--in-content-button-background-hover, rgba(128,128,128,0.18));
 }
