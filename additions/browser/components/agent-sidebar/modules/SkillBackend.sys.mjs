@@ -8,6 +8,8 @@
  * 兼容：skill_get 不传 name 时仍返回原来的内置逆向方法论，并释放模板。
  */
 
+import { configStore } from "./ConfigStore.sys.mjs";
+
 const BUILTIN_NAME = "reverse-engineering";
 const BUILTIN_URL = "chrome://browser/content/agent-sidebar/skill-reverse.md";
 const MAX_SKILL_CHARS = 1024 * 1024;
@@ -276,6 +278,26 @@ export class SkillRegistry {
 
   _roots(ctx) {
     const roots = [];
+    // ygcodex 政策层栈的 L2 技能（opt-in）：最低优先级——放最前，被本机/工作区同名覆盖。
+    try {
+      if (configStore.getPolicyStackEnabled && configStore.getPolicyStackEnabled()) {
+        const configured = configStore.getPolicyStackRoot ? configStore.getPolicyStackRoot() : "";
+        const candidates = [];
+        if (configured && configured.trim()) candidates.push(configured.trim());
+        candidates.push("/Users/mac/AGENT/ygcodex-policy-stack/stack");
+        const home0 = this._homeDir();
+        if (home0) candidates.push(PathUtils.join(home0, ".ygcodex"));
+        for (const base of candidates) {
+          const root = PathUtils.join(base.replace(/^~(?=\/)/, home0 || "~"), "skills");
+          if (!roots.some(r => r.root === root)) {
+            roots.push({ source: "user", kind: "ygpolicy", label: "政策层栈", root, displayRoot: root });
+          }
+          break; // 只取第一个候选，存在与否交给扫描器判
+        }
+      }
+    } catch {
+      /* 可选 */
+    }
     const home = this._homeDir();
     if (home) {
       for (const def of USER_SKILL_DIRS) {

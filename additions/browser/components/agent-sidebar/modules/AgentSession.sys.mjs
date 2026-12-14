@@ -19,6 +19,7 @@ import {
 } from "./ContextProjection.sys.mjs";
 import { buildClientFromStore, resolveImageInput } from "./providers.sys.mjs";
 import { conversationStore } from "./ConversationStore.sys.mjs";
+import { compose as composePolicyStack } from "./PolicyStack.sys.mjs";
 import { emptyUsage, mergeUsage, normalizeUsage } from "./Usage.sys.mjs";
 
 // system ESM 无 window.setTimeout；从 Timer.sys.mjs 取（用于流式通知节流）。
@@ -686,6 +687,22 @@ export const agentSession = {
       const globalSystemPrompt = configStore.getGlobalSystemPrompt().trim();
       if (globalSystemPrompt) {
         systemPrompt = (systemPrompt ? systemPrompt + "\n\n" : "") + globalSystemPrompt;
+      }
+      // ygcodex 政策层栈：opt-in。按当前活动模型逐轮组装（换模型即换 L1/STOCK），
+      // 文件按 mtime+size 缓存，磁盘编辑下一轮自动生效。
+      try {
+        if (typeof configStore.getPolicyStackEnabled === "function" && configStore.getPolicyStackEnabled()) {
+          const activeProfile = (configStore.getActiveModelProfile && configStore.getActiveModelProfile()) || null;
+          const policyText = await composePolicyStack({
+            root: configStore.getPolicyStackRoot ? configStore.getPolicyStackRoot() : "",
+            model: (activeProfile && activeProfile.model) || "",
+          });
+          if (policyText) {
+            systemPrompt = (systemPrompt ? systemPrompt + "\n\n" : "") + policyText;
+          }
+        }
+      } catch (e) {
+        console.warn("policy-stack 组装失败（按未注入继续）", e);
       }
       // 取消边界只消费一次，且仅影响手动停止后的下一轮。正常回合和同一回合内的自动续跑完全不变。
       let hadCancellationBoundary = false;

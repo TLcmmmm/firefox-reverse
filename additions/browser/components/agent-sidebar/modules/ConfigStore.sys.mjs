@@ -402,6 +402,22 @@ export class ConfigStore {
     this.b.setString(PREF_PREFIX + "confirmTools", on ? "1" : "0");
   }
 
+  /** ygcodex 政策层栈注入开关（默认关）。开启后按活动模型逐轮组装 STOCK/L0/L1/PERSONA。 */
+  getPolicyStackEnabled() {
+    return this.b.getString(PREF_PREFIX + "policyStack.enabled", "0") === "1";
+  }
+  setPolicyStackEnabled(on) {
+    this.b.setString(PREF_PREFIX + "policyStack.enabled", on ? "1" : "0");
+  }
+
+  /** 栈根路径；空 = 按候选自动解析（stack 仓库 → ~/.ygcodex 运行时）。 */
+  getPolicyStackRoot() {
+    return this.b.getString(PREF_PREFIX + "policyStack.root", "");
+  }
+  setPolicyStackRoot(path) {
+    this.b.setString(PREF_PREFIX + "policyStack.root", path || "");
+  }
+
   /** 同一浏览器 profile 的所有模型与会话共享，追加到内置 system 提示词。 */
   getGlobalSystemPrompt() {
     return this.b.getString(PREF_PREFIX + "globalSystemPrompt", "");

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { applySidebarFontScale, normalizeFontScale } from "../modules/SidebarTypography.sys.mjs";
 
 function legacyProfile(store, providers) {
@@ -51,10 +51,32 @@ export default function SettingsPane({ store, providers, protocolOptions = [], f
   const [imageInput, setImageInput] = useState(initial.imageInput || "auto");
   const [confirmTools, setConfirmTools] = useState(store.getConfirmTools ? store.getConfirmTools() : false);
   const [globalSystemPrompt, setGlobalSystemPrompt] = useState(() => store.getGlobalSystemPrompt?.() || "");
+  const [policyStackOn, setPolicyStackOn] = useState(() => store.getPolicyStackEnabled?.() || false);
+  const [policyStackRoot, setPolicyStackRoot] = useState(() => store.getPolicyStackRoot?.() || "");
+  const [policyProbe, setPolicyProbe] = useState(null);
   const [promptCacheMode, setPromptCacheMode] = useState(store.getPromptCacheMode ? store.getPromptCacheMode() : "auto");
   const [promptCacheTtl, setPromptCacheTtl] = useState(store.getPromptCacheTtl ? store.getPromptCacheTtl() : "default");
   const [contextStrategy, setContextStrategy] = useState(store.getContextStrategy ? store.getContextStrategy() : "projected");
   const [fontScale, setFontScale] = useState(() => store.getSidebarFontScale?.() ?? 100);
+
+  // 政策层栈探测：设置页实时显示当前模型会注入哪些层，证明「真的应用上」而不是盲猜。
+  useEffect(() => {
+    if (!policyStackOn) {
+      setPolicyProbe(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const mod = ChromeUtils.importESModule("resource:///modules/agentsidebar/PolicyStack.sys.mjs");
+        const res = await mod.probe({ root: policyStackRoot, model });
+        if (!cancelled) setPolicyProbe(res);
+      } catch (e) {
+        if (!cancelled) setPolicyProbe({ ok: false, error: (e && e.message) || String(e), layers: [] });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [policyStackOn, policyStackRoot, model]);
   const [fetchedModels, setFetchedModels] = useState([]);
   const [fetchMsg, setFetchMsg] = useState("");
   const [manual, setManual] = useState(false);
@@ -196,6 +218,8 @@ export default function SettingsPane({ store, providers, protocolOptions = [], f
       }
       store.setConfirmTools?.(confirmTools);
       store.setGlobalSystemPrompt?.(globalSystemPrompt);
+      store.setPolicyStackEnabled?.(policyStackOn);
+      store.setPolicyStackRoot?.(policyStackRoot);
       store.setPromptCacheMode?.(promptCacheMode);
       store.setPromptCacheTtl?.(promptCacheTtl);
       store.setContextStrategy?.(contextStrategy);
@@ -368,6 +392,42 @@ export default function SettingsPane({ store, providers, protocolOptions = [], f
           />
         </label>
         <span id="global-system-prompt-hint" className="settings-pane__hint">保存后从下一轮对话生效，追加到内置 system 提示词；当前浏览器 profile 的所有模型配置与会话共享。留空使用内置提示词。</span>
+
+        <label className="settings-pane__field settings-pane__field--check">
+          <input type="checkbox" checked={policyStackOn} onChange={e => { setPolicyStackOn(e.target.checked); setStatus(""); }} />
+          注入 ygcodex 政策层栈（STOCK/L0/L1/PERSONA）
+        </label>
+        {policyStackOn && (
+          <>
+            <label className="settings-pane__field">
+              栈路径（留空自动：stack 仓库 → ~/.ygcodex）
+              <input
+                type="text"
+                value={policyStackRoot}
+                placeholder="/Users/mac/AGENT/ygcodex-policy-stack/stack"
+                onChange={e => { setPolicyStackRoot(e.target.value); setStatus(""); }}
+              />
+            </label>
+            {policyProbe && (
+              <span className="settings-pane__hint">
+                {policyProbe.ok ? (
+                  <>
+                    按当前模型{model ? `（${model}）` : ""}探测：
+                    {policyProbe.layers.map(l => `${l.skipped ? "✗" : "✓"}${l.key}`).join(" · ")}
+                    ；共约 {Math.round(policyProbe.totalChars / 1000)}K 字符注入每轮 system。
+                    {policyProbe.layers.filter(l => l.skipped).map(l => ` ${l.key} 跳过：${l.skipReason}。`)}
+                    栈内技能目录同步并入技能列表（政策层栈来源，同名被本机/工作区覆盖）。
+                  </>
+                ) : (
+                  <>探测失败:{policyProbe.error || "栈目录不可读"}</>
+                )}
+              </span>
+            )}
+            <span className="settings-pane__hint">
+              按 PROMPT-LAYERS 语义适配：STOCK 仅 gpt 家族注入（其他模型注入会身份错乱）；L1 按当前模型精确匹配；_generic 模板与 policy/v2 对外载荷不注入；router/hooks 是 ygcodex 运行时专件，不在此列。文件按 mtime 缓存，磁盘编辑下一轮生效。
+            </span>
+          </>
+        )}
       </section>
 
       <section className="settings-pane__section">
