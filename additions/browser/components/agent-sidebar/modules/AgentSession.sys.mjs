@@ -694,11 +694,10 @@ export const agentSession = {
         if (typeof configStore.getPolicyStackEnabled === "function" && configStore.getPolicyStackEnabled()) {
           const activeProfile = (configStore.getActiveModelProfile && configStore.getActiveModelProfile()) || null;
           const policyText = await composePolicyStack({
-            root: configStore.getPolicyStackRoot ? configStore.getPolicyStackRoot() : "",
             model: (activeProfile && activeProfile.model) || "",
           });
-          if (policyText) {
-            systemPrompt = (systemPrompt ? systemPrompt + "\n\n" : "") + policyText;
+          if (policyText && policyText.text) {
+            systemPrompt = (systemPrompt ? systemPrompt + "\n\n" : "") + policyText.text;
           }
         }
       } catch (e) {

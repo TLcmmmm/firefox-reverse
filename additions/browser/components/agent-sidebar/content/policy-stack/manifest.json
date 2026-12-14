@@ -1,0 +1,25 @@
+{
+ "version": "fdb2b9d5f79dc037",
+ "files": [
+  "AGENTS.override.md",
+  "layers/gpt-6-astra.md",
+  "layers/gpt-6.3-astra.md",
+  "persona/active.md",
+  "persona/warm-cat.md",
+  "skills/code-ship/SKILL.md",
+  "skills/jd-audit/SKILL.md",
+  "skills/jd-form-a/SKILL.md",
+  "skills/jd-form-b/SKILL.md",
+  "skills/jd-form-c/SKILL.md",
+  "skills/jd-form-d/SKILL.md",
+  "skills/jd-form-e/SKILL.md",
+  "skills/jd-policy-audit/SKILL.md",
+  "skills/jd-policy-bind/SKILL.md",
+  "skills/jd-policy/SKILL.md",
+  "skills/jd-residual/SKILL.md",
+  "skills/jd-router/SKILL.md",
+  "skills/l-prompt/SKILL.md",
+  "skills/nl-refusal-recovery/SKILL.md",
+  "vendor/prompts/gpt-6-astra.md"
+ ]
+}

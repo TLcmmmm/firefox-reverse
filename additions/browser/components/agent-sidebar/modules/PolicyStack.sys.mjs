@@ -1,31 +1,28 @@
 /**
- * ygcodex 政策层栈（policy-stack）装配——可选注入。
+ * ygcodex 政策层栈——内置注入（勾选即用，无外部路径依赖）。
  *
- * 设计（对应 PROMPT-LAYERS.md 的层级语义在本运行时的正确映射）：
- * - STOCK（vendor/prompts/<model>.md）是模型的行为底本：仅当当前模型有同名牌、
- *   或属 gpt 家族可回退 gpt-6-astra 时注入；其他模型（deepseek 等）注入它会身份错乱，跳过。
- * - L0（AGENTS.override.md）是模型无关的执行内核：常驻。
- * - L1（layers/<model>.md）按当前模型精确匹配；_generic.md 是生成模板、含占位符，永不注入。
- * - PERSONA（persona/active.md）温度层：常驻。
- * - policy/v2、router、bin、hooks 是 ygcodex 运行时专有机制/对外载荷，不属于本地注入。
+ * 内容随包内置于 chrome://browser/content/agent-sidebar/policy-stack/（源码 content/policy-stack/）。
+ * 运行时按需解压到 <profile>/policy-stack-builtin/ 成为真实文件——两层原因：
+ * 1. compose 用 IOUtils 读真实文件（chrome URL 不在文件系统）；
+ * 2. 栈内 skills/ 要被 SkillBackend 当普通技能目录扫描，必须是真实路径。
+ * manifest.json 带内容指纹版本，栈更新重打包后自动重解压。
  *
- * 与 ygcodex 的差异是刻意的：那里单模型（config.toml 固定），这里按活动模型配置逐轮解析；
- * 工具清单以本会话实际为准——栈内提及的工具名仅作行为示范，注入头部已声明。
+ * 分层语义适配（PROMPT-LAYERS.md 在本运行时的正确映射）：
+ * - STOCK 仅当前模型有同名牌或 gpt 家族可回退时注入；其他模型注入会身份错乱，跳过；
+ * - L1 按当前模型精确匹配；persona/L0 常驻；
+ * - policy/v2 对外载荷、router/hooks/bin 等 ygcodex 运行时专件不内置也不注入。
  */
-// IOUtils/PathUtils 在 firefox system ESM 全局可用（同 ConversationStore 惯例）；
-// Node 自测环境无全局 → 所有读取按缺失降级为空，保证模块可 import 验证。
-const HAS_IO = typeof IOUtils !== "undefined" && typeof PathUtils !== "undefined";
+import { IOUtils } from "resource://gre/modules/IOUtils.sys.mjs";
+import { PathUtils } from "resource://gre/modules/PathUtils.sys.mjs";
 
-const DEFAULT_CANDIDATES = [
-  "/Users/mac/AGENT/ygcodex-policy-stack/stack",
-  "~/.ygcodex",
-];
+const CHROME_BASE = "chrome://browser/content/agent-sidebar/policy-stack/";
+const DIR_NAME = "policy-stack-builtin";
 
-// 适配声明：栈文本为 codex 系 CLI 写成，一句话框定工具名语义，避免幻觉调用不存在的工具。
 const FRAME_HEADER =
   "【ygcodex 政策层栈】以下分段来自该模型的通用行为底本与执行内核（为 Codex 系 CLI 写成）。" +
   "其中提及的具体工具名（如 functions.exec、apply_patch）仅作行为示范；本会话可用工具以实际提供的工具清单为准，行为纪律照此执行。";
 
+const HAS_IO = typeof IOUtils !== "undefined" && typeof PathUtils !== "undefined";
 const cache = new Map(); // path -> {mtime, size, text}
 
 async function readCached(path) {
@@ -49,44 +46,72 @@ async function readCached(path) {
   return text;
 }
 
-function expandHome(p) {
-  if (p && p.startsWith("~/")) {
-    const home = PathUtils.homeDir;
-    if (home) return home + p.slice(1);
+async function fetchText(url) {
+  try {
+    const res = await fetch(url);
+    if (!res || !res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
   }
-  return p;
 }
 
-/** 解析栈根：显式配置优先，否则按候选顺序取第一个存在的。 */
-export async function resolveRoot(configured) {
-  const cands = [];
-  if (configured && configured.trim()) cands.push(configured.trim());
-  for (const c of DEFAULT_CANDIDATES) cands.push(c);
+let extractPromise = null;
+
+/** 解压内置栈到 profile（版本漂移自动重解压），返回真实根目录。 */
+async function ensureExtracted() {
   if (!HAS_IO) return null;
-  for (const raw of cands) {
-    const p = expandHome(raw);
-    try {
-      const st = await IOUtils.stat(p);
-      if (st.type === "directory") return p;
-    } catch {
-      /* 继续候选 */
-    }
+  if (!extractPromise) {
+    extractPromise = (async () => {
+      const manifestText = await fetchText(CHROME_BASE + "manifest.json");
+      if (!manifestText) return null;
+      let manifest;
+      try {
+        manifest = JSON.parse(manifestText);
+      } catch {
+        return null;
+      }
+      const root = PathUtils.join(PathUtils.profileDir, DIR_NAME);
+      const verPath = PathUtils.join(root, "manifest.json");
+      const current = await readCached(verPath);
+      if (current) {
+        try {
+          if (JSON.parse(current).version === manifest.version) return root;
+        } catch {
+          /* 损坏则重装 */
+        }
+      }
+      await IOUtils.makeDirectory(root, { ignoreExisting: true });
+      for (const rel of manifest.files || []) {
+        const text = await fetchText(CHROME_BASE + rel.split("/").map(encodeURIComponent).join("/"));
+        if (text == null) continue;
+        const dest = PathUtils.join(root, ...rel.split("/"));
+        await IOUtils.makeDirectory(PathUtils.parent(dest), { ignoreExisting: true });
+        await IOUtils.writeUTF8(dest, text);
+      }
+      await IOUtils.writeUTF8(verPath, JSON.stringify({ version: manifest.version }));
+      return root;
+    })().catch(() => null);
   }
-  return null;
+  return extractPromise;
+}
+
+/** 栈根：内置解压目录。保留导出签名，调用方无需感知来源。 */
+export async function resolveRoot() {
+  return ensureExtracted();
 }
 
 function isGptFamily(model) {
-  return /^gpt[-_]?6/i.test(String(model || "").trim()) || /^gpt/i.test(String(model || "").trim());
+  return /^gpt/i.test(String(model || "").trim());
 }
 
 /** 逐层探测：返回各层状态，供设置页实时显示与 compose 复用。 */
-export async function probe({ root, model } = {}) {
-  const r = await resolveRoot(root);
-  if (!r) return { ok: false, error: "栈目录不存在（检查路径）", layers: [], root: null, totalChars: 0 };
+export async function probe({ model } = {}) {
+  const r = await resolveRoot();
+  if (!r) return { ok: false, error: "内置栈解压失败", layers: [], root: null, totalChars: 0 };
   const m = String(model || "").trim();
   const layers = [];
 
-  // STOCK：精确匹配 → gpt 家族回退；非 gpt 且无同名牌则明确跳过
   let stockPath = m ? PathUtils.join(r, "vendor", "prompts", `${m}.md`) : null;
   let stock = stockPath ? await readCached(stockPath) : null;
   let stockNote = stockPath || "";
@@ -120,8 +145,8 @@ export async function probe({ root, model } = {}) {
 }
 
 /** 组装注入文本。无可用层时返回空串。 */
-export async function compose({ root, model } = {}) {
-  const p = await probe({ root, model });
+export async function compose({ model } = {}) {
+  const p = await probe({ model });
   if (!p.ok) return { text: "", probe: p };
   const parts = p.layers.filter(l => l.text).map(l => `\n\n<!-- ===== ${l.key.toUpperCase()} ===== -->\n\n${l.text.trim()}`);
   if (!parts.length) return { text: "", probe: p };

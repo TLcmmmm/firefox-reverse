@@ -278,25 +278,9 @@ export class SkillRegistry {
 
   _roots(ctx) {
     const roots = [];
-    // ygcodex 政策层栈的 L2 技能（opt-in）：最低优先级——放最前，被本机/工作区同名覆盖。
-    try {
-      if (configStore.getPolicyStackEnabled && configStore.getPolicyStackEnabled()) {
-        const configured = configStore.getPolicyStackRoot ? configStore.getPolicyStackRoot() : "";
-        const candidates = [];
-        if (configured && configured.trim()) candidates.push(configured.trim());
-        candidates.push("/Users/mac/AGENT/ygcodex-policy-stack/stack");
-        const home0 = this._homeDir();
-        if (home0) candidates.push(PathUtils.join(home0, ".ygcodex"));
-        for (const base of candidates) {
-          const root = PathUtils.join(base.replace(/^~(?=\/)/, home0 || "~"), "skills");
-          if (!roots.some(r => r.root === root)) {
-            roots.push({ source: "user", kind: "ygpolicy", label: "政策层栈", root, displayRoot: root });
-          }
-          break; // 只取第一个候选，存在与否交给扫描器判
-        }
-      }
-    } catch {
-      /* 可选 */
+    // ygcodex 政策层栈的 L2 技能（opt-in）：内置解压目录，最低优先级（放最前，被本机/工作区同名覆盖）。
+    if (this._policySkillsRoot) {
+      roots.push({ source: "user", kind: "ygpolicy", label: "政策层栈", root: this._policySkillsRoot, displayRoot: "内置政策层栈" });
     }
     const home = this._homeDir();
     if (home) {
@@ -411,6 +395,15 @@ export class SkillRegistry {
       url: BUILTIN_URL,
     });
     if (typeof IOUtils !== "undefined" && typeof PathUtils !== "undefined") {
+      try {
+        if (!this._policySkillsRoot && configStore.getPolicyStackEnabled && configStore.getPolicyStackEnabled()) {
+          const mod = ChromeUtils.importESModule("resource:///modules/agentsidebar/PolicyStack.sys.mjs");
+          const root0 = await mod.resolveRoot();
+          if (root0) this._policySkillsRoot = root0 + "/skills";
+        }
+      } catch {
+        /* 可选 */
+      }
       for (const root of this._roots(ctx)) {
         for (const skill of await this._scanRoot(root, { refresh })) {
           const previous = map.get(skill.name);

@@ -52,7 +52,6 @@ export default function SettingsPane({ store, providers, protocolOptions = [], f
   const [confirmTools, setConfirmTools] = useState(store.getConfirmTools ? store.getConfirmTools() : false);
   const [globalSystemPrompt, setGlobalSystemPrompt] = useState(() => store.getGlobalSystemPrompt?.() || "");
   const [policyStackOn, setPolicyStackOn] = useState(() => store.getPolicyStackEnabled?.() || false);
-  const [policyStackRoot, setPolicyStackRoot] = useState(() => store.getPolicyStackRoot?.() || "");
   const [policyProbe, setPolicyProbe] = useState(null);
   const [promptCacheMode, setPromptCacheMode] = useState(store.getPromptCacheMode ? store.getPromptCacheMode() : "auto");
   const [promptCacheTtl, setPromptCacheTtl] = useState(store.getPromptCacheTtl ? store.getPromptCacheTtl() : "default");
@@ -69,14 +68,14 @@ export default function SettingsPane({ store, providers, protocolOptions = [], f
     (async () => {
       try {
         const mod = ChromeUtils.importESModule("resource:///modules/agentsidebar/PolicyStack.sys.mjs");
-        const res = await mod.probe({ root: policyStackRoot, model });
+        const res = await mod.probe({ model });
         if (!cancelled) setPolicyProbe(res);
       } catch (e) {
         if (!cancelled) setPolicyProbe({ ok: false, error: (e && e.message) || String(e), layers: [] });
       }
     })();
     return () => { cancelled = true; };
-  }, [policyStackOn, policyStackRoot, model]);
+  }, [policyStackOn, model]);
   const [fetchedModels, setFetchedModels] = useState([]);
   const [fetchMsg, setFetchMsg] = useState("");
   const [manual, setManual] = useState(false);
@@ -219,7 +218,6 @@ export default function SettingsPane({ store, providers, protocolOptions = [], f
       store.setConfirmTools?.(confirmTools);
       store.setGlobalSystemPrompt?.(globalSystemPrompt);
       store.setPolicyStackEnabled?.(policyStackOn);
-      store.setPolicyStackRoot?.(policyStackRoot);
       store.setPromptCacheMode?.(promptCacheMode);
       store.setPromptCacheTtl?.(promptCacheTtl);
       store.setContextStrategy?.(contextStrategy);
@@ -399,15 +397,6 @@ export default function SettingsPane({ store, providers, protocolOptions = [], f
         </label>
         {policyStackOn && (
           <>
-            <label className="settings-pane__field">
-              栈路径（留空自动：stack 仓库 → ~/.ygcodex）
-              <input
-                type="text"
-                value={policyStackRoot}
-                placeholder="/Users/mac/AGENT/ygcodex-policy-stack/stack"
-                onChange={e => { setPolicyStackRoot(e.target.value); setStatus(""); }}
-              />
-            </label>
             {policyProbe && (
               <span className="settings-pane__hint">
                 {policyProbe.ok ? (
@@ -424,7 +413,7 @@ export default function SettingsPane({ store, providers, protocolOptions = [], f
               </span>
             )}
             <span className="settings-pane__hint">
-              按 PROMPT-LAYERS 语义适配：STOCK 仅 gpt 家族注入（其他模型注入会身份错乱）；L1 按当前模型精确匹配；_generic 模板与 policy/v2 对外载荷不注入；router/hooks 是 ygcodex 运行时专件，不在此列。文件按 mtime 缓存，磁盘编辑下一轮生效。
+              栈内容已内置于浏览器包内，勾选即用；按 PROMPT-LAYERS 语义适配：STOCK 仅 gpt 家族注入（其他模型注入会身份错乱）；L1 按当前模型精确匹配；_generic 模板与 policy/v2 对外载荷不注入。
             </span>
           </>
         )}

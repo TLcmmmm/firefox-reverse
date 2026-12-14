@@ -314,7 +314,7 @@ cd upstream && ./mach build && ./mach package
 - **草稿按会话隔离**：切换会话自动存/取各自草稿（含待发送图片），不再串味误发；新建首条会话的竞态做了防丢字保护。
 - **右键菜单**：输入框剪切/复制/粘贴/全选（`navigator.clipboard` + XPCOM `nsIClipboard` 双通道）；消息区右键复制选中内容/复制整条消息。
 - **思考过程对比度**修复（不再淡得看不清）；模型选择器显示**推理强度**；**工具确认默认开启**（设置里可关）。
-- **ygcodex 政策层栈注入（opt-in）**：设置 → 全局提示词里开启后，按 PROMPT-LAYERS 语义把栈的 STOCK/L0/L1/PERSONA 组装进每轮 system——STOCK 仅 gpt 家族注入、L1 按当前模型精确匹配、`_generic` 模板与 `policy/v2` 对外载荷不注入；栈的 skills 目录同步并入技能扫描（最低优先级）。设置页实时显示当前模型的分层探测结果。
+- **ygcodex 政策层栈注入（opt-in）**：设置 → 全局提示词里开启后，按 PROMPT-LAYERS 语义把栈的 STOCK/L0/L1/PERSONA 组装进每轮 system——STOCK 仅 gpt 家族注入、L1 按当前模型精确匹配、`_generic` 模板与 `policy/v2` 对外载荷不注入；栈的 skills 目录同步并入技能扫描（最低优先级）。设置页实时显示当前模型的分层探测结果。栈内容内置于包内（`content/policy-stack/`），勾选即用、无外部路径依赖；运行时解压到 profile 供技能扫描。
 
 ## 📦 构建约定
 
