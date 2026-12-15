@@ -12,9 +12,6 @@
  * - L1 按当前模型精确匹配；persona/L0 常驻；
  * - policy/v2 对外载荷、router/hooks/bin 等 ygcodex 运行时专件不内置也不注入。
  */
-import { IOUtils } from "resource://gre/modules/IOUtils.sys.mjs";
-import { PathUtils } from "resource://gre/modules/PathUtils.sys.mjs";
-
 const CHROME_BASE = "chrome://browser/content/agent-sidebar/policy-stack/";
 const DIR_NAME = "policy-stack-builtin";
 
@@ -47,10 +44,26 @@ async function readCached(path) {
 }
 
 async function fetchText(url) {
+  // 与 SkillBackend._readChrome 同一机制：system principal 读 chrome 资源。
   try {
-    const res = await fetch(url);
-    if (!res || !res.ok) return null;
-    return await res.text();
+    const { NetUtil } = ChromeUtils.importESModule("resource://gre/modules/NetUtil.sys.mjs");
+    return await new Promise(resolve => {
+      try {
+        NetUtil.asyncFetch({ uri: url, loadUsingSystemPrincipal: true }, (inputStream, status) => {
+          if (!Components.isSuccessCode(status)) {
+            resolve(null);
+            return;
+          }
+          try {
+            resolve(NetUtil.readInputStreamToString(inputStream, inputStream.available(), { charset: "UTF-8" }));
+          } catch {
+            resolve(null);
+          }
+        });
+      } catch {
+        resolve(null);
+      }
+    });
   } catch {
     return null;
   }
